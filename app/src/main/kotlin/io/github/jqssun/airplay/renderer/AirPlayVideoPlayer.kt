@@ -128,8 +128,8 @@ class AirPlayVideoPlayer(private val context: Context) {
 
     fun play(location: String, startPositionSeconds: Float) = postCommand {
         // recycling must not report the stopped sentinel: senders poll right after /play
-        _stopInternal(reportStopped = false)
         endReported = false
+        _stopInternal(reportStopped = false)
         playbackSequence++
         playbackStartedAt = SystemClock.elapsedRealtime()
         diagnosticCount = 0
@@ -144,6 +144,8 @@ class AirPlayVideoPlayer(private val context: Context) {
         p.setMediaItem(MediaItem.fromUri(location), (start * 1000).toLong())
         p.playWhenReady = true
         p.prepare()
+        // Preparation can invoke the error/end listener before it returns.
+        check(player === p && !endReported) { "Playback stopped during preparation" }
         _reportPlaybackInfo()
         mainHandler.postDelayed(_reportTick, REPORT_INTERVAL_MS)
     }
@@ -241,23 +243,18 @@ class AirPlayVideoPlayer(private val context: Context) {
 
     private fun postCommand(command: () -> Unit): Boolean {
         if (released.get()) return false
-        val action = Runnable {
-            if (released.get()) return@Runnable
-            try {
-                command()
-            } catch (e: RuntimeException) {
-                Log.w(TAG, "player command failed", e)
+        fun execute(): Boolean {
+            if (released.get()) return false
+            return runPlayerCommand(command) { failure ->
+                Log.w(TAG, "player command failed: ${failure.javaClass.simpleName}")
                 finishPlayback("播放失败，请重新投屏")
             }
         }
         // DLNA already marshals commands to this looper and waits for completion.
         // A second post acknowledged Play/Seek before they had reached ExoPlayer,
         // allowing a subsequent status query to observe the previous command's state.
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            action.run()
-            return true
-        }
-        return mainHandler.post(action)
+        if (Looper.myLooper() == Looper.getMainLooper()) return execute()
+        return mainHandler.post { execute() }
     }
 
     private fun finishPlayback(error: String? = null) {
@@ -271,9 +268,9 @@ class AirPlayVideoPlayer(private val context: Context) {
     private fun _stopInternal(reportStopped: Boolean) {
         mainHandler.removeCallbacks(_reportTick)
         val old = player
-        if (old != null) diagnose("释放播放器，位置=${old.currentPosition}ms")
         player = null
         old?.let {
+            runCatching { diagnose("释放播放器，位置=${it.currentPosition}ms") }
             runCatching { listener?.let(it::removeListener) }
             runCatching { it.release() }.onFailure { error -> Log.w(TAG, "player release failed", error) }
         }
@@ -335,5 +332,15 @@ class AirPlayVideoPlayer(private val context: Context) {
     companion object {
         private const val TAG = "AirPlayVideoPlayer"
         private const val REPORT_INTERVAL_MS = 250L
+    }
+}
+
+internal inline fun runPlayerCommand(command: () -> Unit, onFailure: (RuntimeException) -> Unit): Boolean {
+    return try {
+        command()
+        true
+    } catch (e: RuntimeException) {
+        onFailure(e)
+        false
     }
 }

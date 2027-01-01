@@ -116,7 +116,9 @@ internal object DlnaSoap {
                 "ListPresets" -> mapOf("CurrentPresetNameList" to "FactoryDefaults")
                 "SelectPreset" -> {
                     if (arg("PresetName") != "FactoryDefaults") throw DlnaActionException(701, "Invalid Name")
-                    controller.setVolume(100); controller.setMute(false); emptyMap()
+                    // The only supported preset is already active. Only explicit SetVolume
+                    // and SetMute commands may change the TV volume or unmute playback.
+                    emptyMap()
                 }
                 else -> throw DlnaActionException(401, "Invalid Action")
             }

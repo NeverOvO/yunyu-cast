@@ -122,7 +122,7 @@ class UsbMdnsAdvertiser(
 
     private fun _findLink() = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
         .filter {
-            (if (networkInterfaceName == null) USB_IFACE.matches(it.name) else it.name == networkInterfaceName) &&
+            (if (networkInterfaceName == null) allowsDiscoveryInterface(it.name, usbOnly = true) else it.name == networkInterfaceName) &&
                 it.isUp && !it.isLoopback
         }
         .firstNotNullOfOrNull { ni ->
@@ -363,7 +363,6 @@ class UsbMdnsAdvertiser(
     companion object {
         private const val TAG = "UsbMdnsAdvertiser"
         private val LAN_HOST = "yunyu-lan-%06x".format(Random.nextInt(0x1000000))
-        private val USB_IFACE = Regex("(usb|rndis|ncm)\\d+")
         private const val MDNS_PORT = 5353
         private val GROUP = InetSocketAddress(InetAddress.getByName("224.0.0.251"), MDNS_PORT)
         private const val SCAN_MS = 2000L

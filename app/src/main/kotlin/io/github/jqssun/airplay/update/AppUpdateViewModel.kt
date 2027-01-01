@@ -3,7 +3,8 @@ package io.github.jqssun.airplay.update
 import android.app.Application
 import android.app.DownloadManager
 import android.content.Context
-import android.net.Uri
+import androidx.core.net.toUri
+import androidx.core.content.edit
 import android.os.Environment
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -82,7 +83,7 @@ class AppUpdateViewModel @Inject constructor(private val app: Application) : And
             if (!manual && (state.value.phase == UpdatePhase.AVAILABLE || elapsed in 0 until CHECK_INTERVAL_MS)) return@launch
             mutableState.update { it.copy(phase = UpdatePhase.CHECKING, message = "", release = null) }
             try {
-                withContext(Dispatchers.IO) { prefs.edit().putLong(LAST_CHECK, System.currentTimeMillis()).apply() }
+                withContext(Dispatchers.IO) { prefs.edit { putLong(LAST_CHECK, System.currentTimeMillis()) } }
                 val release = client.findUpdate(installedVersion)
                 mutableState.update { it.copy(phase = if (release == null) UpdatePhase.UP_TO_DATE else UpdatePhase.AVAILABLE,
                     release = release, totalBytes = release?.sizeBytes ?: 0L, message = "") }
@@ -112,7 +113,7 @@ class AppUpdateViewModel @Inject constructor(private val app: Application) : And
                     if (file.parentFile!!.usableSpace < release.sizeBytes * 2 + 16L * 1024 * 1024) {
                         throw UpdateCheckException("电视存储空间不足，请清理一些空间后重试。")
                     }
-                    val request = DownloadManager.Request(Uri.parse(release.downloadUrl))
+                    val request = DownloadManager.Request(release.downloadUrl.toUri())
                         .setTitle("云屿投屏更新")
                         .setDescription("下载完成后回到云屿投屏安装")
                         .setMimeType(APK_MIME)
@@ -279,7 +280,7 @@ class AppUpdateViewModel @Inject constructor(private val app: Application) : And
         val id = prefs.getLong(DOWNLOAD_ID, -1)
         if (id >= 0) runCatching { downloads.remove(id) }
         saved?.second?.let { runCatching { downloadFile(it).delete() } }
-        prefs.edit().remove(DOWNLOAD_ID).remove(RELEASE).commit()
+        prefs.edit(commit = true) { remove(DOWNLOAD_ID); remove(RELEASE) }
     }
 
     private fun downloadError(reason: Int): String = when (reason) {

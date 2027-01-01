@@ -1,6 +1,6 @@
 # 完整源码包与构建
 
-当前版本为 0.6.4-preview.1，versionCode 15。APK、完整源码归档、SHA256SUMS 和第三方许可材料通过 [v0.6.4-preview.1 发布入口](https://github.com/NeverOvO/yunyu-cast/releases/tag/v0.6.4-preview.1) 提供。
+当前版本为 0.6.5，versionCode 16。APK、完整源码归档、SHA256SUMS 和第三方许可材料通过 [v0.6.5 发布入口](https://github.com/NeverOvO/yunyu-cast/releases/tag/v0.6.5) 提供。
 
 ## 递归克隆当前源码
 
@@ -10,12 +10,12 @@ cd yunyu-cast
 git submodule update --init --recursive
 ```
 
-项目保留 Git 子模块及固定提交。UxPlay 修改保存在父仓库 `app/src/main/cpp/patches/UxPlay/` 中，由 Gradle 构建任务恢复基线并按顺序应用。0.6.4 使用 0001 至 0016；0016 处理镜像包边界与资源释放。0.6.3 使用 0001 至 0015。0014 处理 SETUP 加密字段长度，0015 处理 HTTP 首包收发、分片解析和资源边界。0016 的范围和执行状态见[审计记录](audit-0.6.3-20261028.md)。
+项目保留 Git 子模块及固定提交。UxPlay 修改保存在父仓库 `app/src/main/cpp/patches/UxPlay/` 中，由 Gradle 构建任务恢复基线并按顺序应用。0.6.4 和 0.6.5 使用 0001 至 0016；0016 处理镜像包边界与资源释放。0.6.3 使用 0001 至 0015。0014 处理 SETUP 加密字段长度，0015 处理 HTTP 首包收发、分片解析和资源边界。0016 的范围和执行状态见[审计记录](audit-0.6.3-20261028.md)。
 
 获取本版发布标签对应源码时，在克隆目录执行：
 
 ```sh
-git checkout v0.6.4-preview.1
+git checkout v0.6.5
 git submodule update --init --recursive
 ```
 
@@ -23,7 +23,7 @@ git submodule update --init --recursive
 
 ## 使用 Release 的完整源码包
 
-下载 `yunyu-cast-0.6.4-preview.1-source.tar.gz` 后解压，在解压目录运行：
+下载 `yunyu-cast-0.6.5-source.tar.gz` 后解压，在解压目录运行：
 
 ```sh
 sh scripts/prepare-source-archive.sh
@@ -78,3 +78,9 @@ sh scripts/prepare-source-archive.sh
 首次构建在读取 `app/build` 中的同步副本 class 文件时停滞。终止该次构建，清理 557 个生成目录内带数字副本后缀的文件后，以 `--offline --no-daemon` 重新构建成功，退出码为 0。这些文件是可重新生成的构建产物；业务源码及历史发布附件保持原样。
 
 本轮未运行测试、Lint、额外签名验证、模拟器或电视实测。交付附件及更新方式见 [0.6.4 发布说明](releases/0.6.4-preview.1.md)。完整源码包包含固定子模块及 0001 至 0016 持久补丁，不包含本地副本文件或签名材料。
+
+## 0.6.5 发布构建
+
+本版使用 JDK 17、Gradle 9.8.1、Android SDK 37、NDK 27.0.12077973 和 CMake 3.22.1。构建时保留 UxPlay 补丁任务，从上版完整源码包提取 OpenSSL 3.4.4 原始归档，核对固定 SHA-256 后放入两个 ABI 的下载缓存。执行 `:app:assembleRelease :app:lintRelease :app:testDebugUnitTest`，未排除 Lint 任务。原发布证书另行签名，不随源码提供。
+
+Release Lint 为 0 个错误和 29 条警告。依赖升级、ChromeOS 架构、备份策略、空间检查、资源压缩和同步保存下载信息的建议仍在。设备范围见[本版发布说明](releases/0.6.5.md)。

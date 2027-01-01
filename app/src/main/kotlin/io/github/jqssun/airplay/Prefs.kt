@@ -89,7 +89,11 @@ object Prefs {
     val RUN_IN_BACKGROUND = alwaysOn("run_in_background")
     val H265 = tri("h265", restart = true)
     val ENFORCE_SDR = bool("enforce_sdr", true, restart = true)
-    val KEY_ALLOW_FRAME_DROP = bool(MediaFormat.KEY_ALLOW_FRAME_DROP, true, restart = true)
+    // Keep the persisted key ("allow-frame-drop") on TVs predating the API 31 constant.
+    val KEY_ALLOW_FRAME_DROP = bool(
+        if (android.os.Build.VERSION.SDK_INT >= 31) MediaFormat.KEY_ALLOW_FRAME_DROP else "allow-frame-drop",
+        true, restart = true,
+    )
     val KEY_PRIORITY = bool(MediaFormat.KEY_PRIORITY, true, restart = true)
     val LOW_LATENCY = bool("low_latency", false)
     val OPERATING_RATE = tri("operating_rate", restart = true)

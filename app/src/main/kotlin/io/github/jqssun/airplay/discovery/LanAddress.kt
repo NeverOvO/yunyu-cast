@@ -7,6 +7,11 @@ import java.net.Inet4Address
 
 data class LanIpv4Link(val interfaceName: String, val address: String)
 
+private val usbInterface = Regex("(usb|rndis|ncm)\\d+")
+
+internal fun allowsDiscoveryInterface(name: String, usbOnly: Boolean): Boolean =
+    !usbOnly || usbInterface.matches(name)
+
 /** Active LAN addresses; Internet validation is deliberately not required for local casting. */
 fun lanIpv4Links(context: Context): List<LanIpv4Link> {
     val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
