@@ -33,8 +33,8 @@ android {
         applicationId = "com.yunyulai.tvcast"
         minSdk = 26
         targetSdk = 37
-        versionCode = 15
-        versionName = "0.6.4-preview.1"
+        versionCode = 16
+        versionName = "0.6.5"
 
         externalNativeBuild {
             cmake {
@@ -112,7 +112,7 @@ tasks.configureEach {
 }
 
 dependencies {
-    testImplementation("junit:junit:4.13.2")
+    testImplementation(libs.junit)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime)

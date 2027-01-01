@@ -8,7 +8,6 @@
     <string name="notification_text">接受 AirPlay 与 DLNA 连接</string>
     <string name="notification_pin_title">请输入投屏连接码</string>
     <string name="notification_pin_text">连接码：%1$s</string>
-    <string name="stop_service">停止接收</string>
 
     <!-- Tabs -->
     <string name="tab_overview">投屏</string>
@@ -24,7 +23,6 @@
     <string name="error_label">启动失败</string>
     <string name="stopped_label">已停止</string>
     <string name="btn_start">开始接收</string>
-    <string name="btn_stop">停止接收</string>
     <string name="btn_allow">允许访问</string>
     <string name="btn_open_settings">打开设置</string>
     <string name="local_network_label">需要附近设备访问权限</string>
@@ -43,7 +41,6 @@
     <string name="volume_client">投屏设备音量</string>
     <string name="volume_value">%1$d%%</string>
     <string name="cd_download">下载视频</string>
-    <string name="cd_cancel_download">取消下载</string>
 
     <!-- Video download -->
     <string name="download_saved">已保存到 %1$s</string>
@@ -81,17 +78,10 @@
     <string name="section_connection">连接</string>
     <string name="section_display">画面</string>
     <string name="section_decode">音视频解码</string>
-    <string name="section_developer">高级设置</string>
 
     <!-- Settings: Server -->
     <string name="setting_server_name">投屏设备名称</string>
     <string name="setting_server_port">接收端口</string>
-    <string name="setting_auto_start">打开应用后自动接收</string>
-    <string name="setting_auto_start_desc">启动应用时开启 AirPlay 接收服务</string>
-    <string name="setting_boot_auto_start">开机后自动接收</string>
-    <string name="setting_boot_auto_start_desc">电视开机时开启 AirPlay 接收服务</string>
-    <string name="setting_run_in_background">后台接收</string>
-    <string name="setting_run_in_background_desc">离开应用后继续接收投屏连接</string>
 
     <!-- Settings: Connection -->
     <string name="setting_require_pin">连接码验证（测试版）</string>
@@ -116,21 +106,13 @@
     <string name="setting_alac_desc">向投屏设备声明 ALAC 支持，用于音乐播放</string>
     <string name="setting_aac">启用 AAC 音频格式</string>
     <string name="setting_aac_desc">向投屏设备声明 AAC-ELD 和 AAC-LC 支持，用于屏幕镜像声音</string>
-    <string name="setting_launch_on_connect">连接时打开应用</string>
-    <string name="setting_launch_on_connect_desc">投屏设备连接后自动显示接收画面</string>
-    <string name="setting_launch_on_connect_no_permission">点击授予显示在其他应用上层的权限</string>
     <string name="setting_discovery">连接方式</string>
     <string name="setting_discovery_all_desc">通过所有可用网络公布投屏设备，支持局域网发现</string>
     <string name="setting_discovery_usb_desc">仅通过 USB 网络共享公布投屏设备，用于有线连接</string>
     <string name="chip_all_networks">所有网络</string>
     <string name="chip_usb_only">仅 USB</string>
-    <string name="setting_resolution">镜像目标分辨率</string>
-    <string name="setting_resolution_desc">向投屏设备提供的目标分辨率，实际画质由设备协商决定</string>
-    <string name="setting_resolution_placeholder">宽 × 高</string>
     <string name="setting_resolution_width">宽度</string>
     <string name="setting_resolution_height">高度</string>
-    <string name="setting_max_fps">镜像目标帧率</string>
-    <string name="setting_max_fps_desc">向投屏设备提供的最高目标帧率</string>
     <string name="setting_max_fps_placeholder">帧 / 秒</string>
     <string name="setting_overscanned">适配过扫描</string>
     <string name="setting_overscanned_desc">为存在过扫描的电视画面预留边界</string>

@@ -6,12 +6,14 @@ import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.util.Log
 import android.view.Surface
+import io.github.jqssun.airplay.Prefs
 import io.github.jqssun.airplay.renderer.DecoderSelector.Companion.videoCaps
 
 class VideoRenderer(ctx: Context) {
 
     private val lock = Object()
     private val pipeline = VideoPipeline()
+    val displayRecovering: Boolean get() = pipeline.displayRecovering
     val selector = DecoderSelector(ctx)
     private var avcDecoder: MediaCodecInfo? = null
     private var hevcDecoder: MediaCodecInfo? = null
@@ -91,9 +93,10 @@ class VideoRenderer(ctx: Context) {
             }
             .reduceOrNull { (w1, h1), (w2, h2) -> minOf(w1, w2) to minOf(h1, h2) } ?: (1920 to 1080)
 
-    // codec per mirror session; pipeline persists across sessions
+    // Keep the GL thread and display, but never share the decoder's buffer queue across senders.
     fun startSession() = synchronized(lock) {
         stopCodec()
+        if (sessionRunning) pipeline.resetSession()
         sessionRunning = true
         failedDecoders.clear()
         runtimeFailures.clear()
@@ -103,8 +106,10 @@ class VideoRenderer(ctx: Context) {
     }
 
     fun stopSession() = synchronized(lock) {
+        if (!sessionRunning) return@synchronized
         sessionRunning = false
         stopCodec()
+        pipeline.resetSession()
     }
 
     private fun _resetStats() {
@@ -269,7 +274,7 @@ class VideoRenderer(ctx: Context) {
             setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
         }
         if (android.os.Build.VERSION.SDK_INT >= 29) {
-            setInteger(MediaFormat.KEY_ALLOW_FRAME_DROP, if (keyAllowFrameDrop) 1 else 0)
+            setInteger(Prefs.KEY_ALLOW_FRAME_DROP.key, if (keyAllowFrameDrop) 1 else 0)
         }
     }
 

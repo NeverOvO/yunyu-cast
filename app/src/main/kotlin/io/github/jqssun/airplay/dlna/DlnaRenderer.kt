@@ -2,6 +2,8 @@ package io.github.jqssun.airplay.dlna
 
 import android.content.Context
 import android.os.SystemClock
+import androidx.core.content.edit
+import io.github.jqssun.airplay.discovery.allowsDiscoveryInterface
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -38,10 +40,11 @@ class DlnaRenderer(
     private val controller: DlnaPlayerController,
     private val onStatus: (String) -> Unit = {},
     private val log: (String) -> Unit = {},
+    private val usbOnly: Boolean = false,
 ) {
     private val uuid = context.applicationContext.getSharedPreferences("yunyu_dlna", Context.MODE_PRIVATE).let { prefs ->
         prefs.getString("renderer_uuid", null) ?: "uuid:${UUID.randomUUID()}".also {
-            prefs.edit().putString("renderer_uuid", it).apply()
+            prefs.edit { putString("renderer_uuid", it) }
         }
     }
     private data class Lan(val iface: NetworkInterface, val address: Inet4Address, val prefix: Int)
@@ -88,16 +91,20 @@ class DlnaRenderer(
         var http: ServerSocket? = null
         var multicast: MulticastSocket? = null
         try {
-            val lans = localInterfaces()
-            if (lans.isEmpty()) { onStatus("等待局域网连接"); return }
-            val httpServer = ServerSocket().apply { reuseAddress = true; bind(InetSocketAddress(0), 16) }
+            // In USB mode use one tether address for the listener and every announcement.
+            // No wildcard fallback when the cable is unplugged or the address changes.
+            val lans = localInterfaces().let { if (usbOnly) it.take(1) else it }
+            if (lans.isEmpty()) { onStatus(if (usbOnly) "等待 USB 网络共享" else "等待局域网连接"); return }
+            val httpServer = ServerSocket()
             http = httpServer
-            val ssdpSocket = MulticastSocket(null).apply {
-                reuseAddress = true
-                bind(InetSocketAddress(1900))
-                timeToLive = 2
-            }
+            httpServer.reuseAddress = true
+            httpServer.bind(if (usbOnly) InetSocketAddress(lans.single().address, 0) else InetSocketAddress(0), 16)
+            val ssdpSocket = MulticastSocket(null)
             multicast = ssdpSocket
+            ssdpSocket.reuseAddress = true
+            ssdpSocket.bind(InetSocketAddress(1900))
+            ssdpSocket.timeToLive = 2
+            if (usbOnly) ssdpSocket.networkInterface = lans.single().iface
             val joined = lans.filter { lan ->
                 try { ssdpSocket.joinGroup(InetSocketAddress(GROUP, 1900), lan.iface); true }
                 catch (e: Exception) { log("DLNA 无法加入 ${lan.iface.name}: ${e.message}"); false }
@@ -109,7 +116,7 @@ class DlnaRenderer(
             Thread({ searchLoop(rt) }, "Yunyu-DLNA-ssdp").apply { isDaemon = true }.start()
             announce(rt, true)
             rt.scheduler.schedule({ if(rt.active.get()) announce(rt, true) }, 1, TimeUnit.SECONDS)
-            rt.scheduler.scheduleAtFixedRate({ if(rt.active.get()) announce(rt, true) }, 90, 90, TimeUnit.SECONDS)
+            rt.scheduler.scheduleWithFixedDelay({ if(rt.active.get()) announce(rt, true) }, 90, 90, TimeUnit.SECONDS)
             rt.scheduler.scheduleWithFixedDelay({ queueEventSnapshot(rt) }, 500, 1000, TimeUnit.MILLISECONDS)
             val addresses = joined.map { it.address.hostAddress }.distinct().joinToString(" / ")
             onStatus("已启动 · $addresses:${httpServer.localPort}")
@@ -150,9 +157,11 @@ class DlnaRenderer(
     }
 
     private fun localInterfaces(): List<Lan> = Collections.list(NetworkInterface.getNetworkInterfaces()).flatMap { nif ->
-        if (!nif.isUp || nif.isLoopback || nif.isPointToPoint || !nif.supportsMulticast()) emptyList()
+        if (!allowsDiscoveryInterface(nif.name, usbOnly) || !nif.isUp || nif.isLoopback ||
+            nif.isPointToPoint || !nif.supportsMulticast()) emptyList()
         else nif.interfaceAddresses.mapNotNull { addr ->
             (addr.address as? Inet4Address)?.takeUnless { it.isLoopbackAddress || it.isAnyLocalAddress }
+                ?.takeUnless { usbOnly && (it.isLinkLocalAddress || addr.networkPrefixLength.toInt() !in 1..32) }
                 ?.let { Lan(nif, it, addr.networkPrefixLength.toInt().coerceIn(0, 32)) }
         }
     }
@@ -240,6 +249,10 @@ class DlnaRenderer(
         while(rt.active.get()) {
             try {
                 val socket = rt.http.accept().apply { soTimeout = 5000 }
+                if (usbOnly && !sameSubnet(rt.lans.single(), socket.inetAddress)) {
+                    socket.close()
+                    continue
+                }
                 rt.clients.add(socket)
                 if (!rt.active.get()) { rt.clients.remove(socket); socket.close(); break }
                 try {
@@ -459,6 +472,7 @@ class DlnaRenderer(
             socket.use {
                 if (!rt.active.get()) return
                 deadline = rt.scheduler.schedule({ runCatching { socket.close() } }, 5, TimeUnit.SECONDS)
+                if (usbOnly) socket.bind(InetSocketAddress(rt.lans.single().address, 0))
                 socket.connect(InetSocketAddress(sub.peer, if(sub.callback.port < 0) 80 else sub.callback.port), 1500)
                 socket.soTimeout = 1500
                 val path = sub.callback.rawPath?.takeIf { it.isNotEmpty() } ?: "/"

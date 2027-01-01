@@ -34,6 +34,7 @@ import android.view.Surface
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.edit
 import androidx.core.os.ConfigurationCompat
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
@@ -97,7 +98,20 @@ class AirPlayService : LifecycleService(), RaopCallbackHandler, LogListener {
     private var nativeHandle = 0L
     private var nsdManager: NsdServiceManager? = null
     private var usbAdvertiser: UsbMdnsAdvertiser? = null
+    private var usbAddress: String? = null
+    private fun discoveryAddresses() =
+        if (prefs[Prefs.USB_ONLY]) listOfNotNull(usbAddress) else lanIpv4Addresses(this)
     private var wakeLock: PowerManager.WakeLock? = null
+    // The receiver remains available across sessions. Renew a bounded lease only
+    // while the service owns it, so a stalled service cannot hold it indefinitely.
+    private val renewWakeLock = object : Runnable {
+        override fun run() {
+            val lock = wakeLock ?: return
+            if (destroyed) return
+            lock.acquire(TimeUnit.MINUTES.toMillis(30))
+            _mainHandler.postDelayed(this, TimeUnit.MINUTES.toMillis(20))
+        }
+    }
     private var foregroundStarted = false
     private var lastOrientation = Configuration.ORIENTATION_UNDEFINED
     @Volatile private var sessionExitGeneration = 0L
@@ -130,7 +144,7 @@ class AirPlayService : LifecycleService(), RaopCallbackHandler, LogListener {
     private var networkCallbackRegistered = false
     private val networkRefresh = Runnable {
         if (destroyed) return@Runnable
-        val addresses = lanIpv4Addresses(this)
+        val addresses = discoveryAddresses()
         if (addresses != _networkAddresses.value) refreshDiscovery()
     }
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
@@ -288,7 +302,7 @@ class AirPlayService : LifecycleService(), RaopCallbackHandler, LogListener {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
-        _networkAddresses.value = lanIpv4Addresses(this)
+        _networkAddresses.value = discoveryAddresses()
         val cm = getSystemService(ConnectivityManager::class.java)
         runCatching {
             cm.registerNetworkCallback(
@@ -476,7 +490,10 @@ class AirPlayService : LifecycleService(), RaopCallbackHandler, LogListener {
         val effectiveName = prefs[Prefs.SERVER_NAME].ifBlank { Prefs.SERVER_NAME.def }
 
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "airplay:server").apply { acquire() }
+        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "airplay:server").apply {
+            setReferenceCounted(false)
+        }
+        renewWakeLock.run()
 
         _playbackError.value = ""
         _airPlayDiscoveryStatus.value = "正在发布"
@@ -566,7 +583,10 @@ class AirPlayService : LifecycleService(), RaopCallbackHandler, LogListener {
         if (prefs[Prefs.USB_ONLY]) {
             _airPlayDiscoveryStatus.value = "仅通过 USB 发布（可在设置切换为所有网络）"
             usbAdvertiser = UsbMdnsAdvertiser(services, onLink = { iface, addr ->
-                log(if (iface == null) "USB link down" else "USB link up on $iface (${addr?.hostAddress})")
+                usbAddress = addr?.hostAddress
+                log(if (iface == null) "USB link down" else "USB link up")
+                // Tethering links are not always visible to the Wi-Fi/Ethernet callback.
+                if (prefs[Prefs.USB_ONLY]) refreshDiscovery()
             }).apply { start() }
         } else {
             nsdManager?.register(services)
@@ -583,7 +603,7 @@ class AirPlayService : LifecycleService(), RaopCallbackHandler, LogListener {
 
     fun refreshDiscovery() {
         if (destroyed) return
-        _networkAddresses.value = lanIpv4Addresses(this)
+        _networkAddresses.value = discoveryAddresses()
         if (_serverState.value != ServerState.RUNNING) return
         if (!prefs[Prefs.USB_ONLY]) nsdManager?.refresh()
         val generation = discoveryGeneration.get()
@@ -595,11 +615,12 @@ class AirPlayService : LifecycleService(), RaopCallbackHandler, LogListener {
                     log("DLNA 刷新失败：${it.message}")
                 }
         }
-        log("刷新局域网设备发现：${_networkAddresses.value.joinToString()}")
+        log("刷新设备发现，可用地址数=${_networkAddresses.value.size}")
     }
 
     private fun _startDlna(name: String) {
-        _networkAddresses.value = lanIpv4Addresses(this)
+        _networkAddresses.value = discoveryAddresses()
+        val usbOnly = prefs[Prefs.USB_ONLY]
         val generation = discoveryGeneration.incrementAndGet()
         _dlnaStatus.value = "正在启动"
         discoveryExecutor.execute {
@@ -607,7 +628,7 @@ class AirPlayService : LifecycleService(), RaopCallbackHandler, LogListener {
             dlnaRenderer?.stop()
             val renderer = DlnaRenderer(this, name, dlnaController,
                 onStatus = { if (generation == discoveryGeneration.get()) _dlnaStatus.value = it },
-                log = ::log
+                log = ::log, usbOnly = usbOnly
             )
             dlnaRenderer = renderer
             runCatching { renderer.start() }.onFailure {
@@ -710,13 +731,16 @@ class AirPlayService : LifecycleService(), RaopCallbackHandler, LogListener {
             dlnaTransportStatus = "OK"
             if (dlnaOwnsPlayer && _videoPlaybackActive.value) {
                 setVideoPlaying(true)
+                check(dlnaOwnsPlayer && _videoPlaybackActive.value) { "播放器未能恢复播放" }
                 log("DLNA Play 继续当前播放器")
             } else {
                 dlnaOwnsPlayer = true
                 dlnaState = "TRANSITIONING"
                 airPlayVideoPlayer.setClientGain(if (dlnaMuted) 0f else 1f)
                 dlnaStartupSeekGuard.playbackStarted(dlnaStartPositionMs, SystemClock.elapsedRealtime())
-                _beginVideoPlayback(dlnaUri, dlnaStartPositionMs / 1000f, _dlnaTitle(dlnaMetadata))
+                check(_beginVideoPlayback(dlnaUri, dlnaStartPositionMs / 1000f, _dlnaTitle(dlnaMetadata))) {
+                    "播放器未能启动"
+                }
                 log("DLNA Play 新建播放器，起点=${dlnaStartPositionMs}ms")
                 if (shouldLaunchOnConnect()) launchMainActivity()
             }
@@ -867,9 +891,11 @@ class AirPlayService : LifecycleService(), RaopCallbackHandler, LogListener {
         dacpController?.reset()
         usbAdvertiser?.stop()
         usbAdvertiser = null
+        usbAddress = null
         nsdManager?.release()
         nsdManager = null
-        wakeLock?.release()
+        _mainHandler.removeCallbacks(renewWakeLock)
+        wakeLock?.takeIf { it.isHeld }?.release()
         wakeLock = null
         videoRenderer.release()
         airPlayVideoPlayer.stop()
@@ -1072,23 +1098,32 @@ class AirPlayService : LifecycleService(), RaopCallbackHandler, LogListener {
     override fun onVideoPlay(location: String, startPositionSeconds: Float) {
         postNativeState {
             _claimAirPlayPlayback()
-            _beginVideoPlayback(location, startPositionSeconds)
-            log("AirPlay 视频开始播放")
+            if (_beginVideoPlayback(location, startPositionSeconds)) log("AirPlay 视频开始播放")
         }
     }
 
-    private fun _beginVideoPlayback(location: String, startPositionSeconds: Float, title: String = "") {
+    private fun _beginVideoPlayback(location: String, startPositionSeconds: Float, title: String = ""): Boolean {
         _playbackError.value = ""
         _videoLocation.value = location
-        _videoPlaySeq.value++
         _videoPollSuppressed = false
         _videoPlaybackInfo.value = VideoPlaybackInfo(positionMs = (startPositionSeconds * 1000).toLong())
         _videoPlaybackAspect.value = 16f / 9f
         _videoPlaybackSize.value = null
         _videoTitle.value = title
         _videoPlaybackActive.value = true
-        airPlayVideoPlayer.play(location, startPositionSeconds)
+        val started = airPlayVideoPlayer.play(location, startPositionSeconds)
+        if (!started || !_videoPlaybackActive.value) {
+            // The listener may already have ended playback synchronously during prepare().
+            if (_videoPlaybackActive.value) {
+                if (dlnaOwnsPlayer) dlnaTransportStatus = "ERROR_OCCURRED"
+                _playbackError.value = "播放器未能启动，请重新投屏。"
+                _endVideoPlayback("播放器启动失败")
+            }
+            return false
+        }
+        _videoPlaySeq.value++
         mediaSession?.isActive = true
+        return true
     }
 
     override fun onVideoScrub(positionSeconds: Float) {
@@ -1272,6 +1307,9 @@ class AirPlayService : LifecycleService(), RaopCallbackHandler, LogListener {
                 airPlayAudioActive = false
                 airPlayAudioUsesScreen = false
                 airPlayMirrorRunning = false
+                // An abrupt disconnect may skip the mirror-stop callback.
+                videoRenderer.stopSession()
+                _mirroringActive.value = false
                 // Teardown may complete after DLNA has already started another film.
                 // Only clear AirPlay state; never deactivate that new player's media session.
                 if (!dlnaOwnsPlayer) _endVideoPlayback("AirPlay Video stopped (disconnect)")
@@ -1579,7 +1617,7 @@ class AirPlayService : LifecycleService(), RaopCallbackHandler, LogListener {
         repeat(10) {
             val mac = randomAaiMac()
             if (isUsableMac(mac)) {
-                prefs.edit().putString(Prefs.FALLBACK_MAC_ADDRESS, macToString(mac)).apply()
+                prefs.edit { putString(Prefs.FALLBACK_MAC_ADDRESS, macToString(mac)) }
                 return mac
             }
         }
@@ -1603,7 +1641,6 @@ class AirPlayService : LifecycleService(), RaopCallbackHandler, LogListener {
     }
 
     private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val channel = NotificationChannel(
             CHANNEL_ID,
             getString(R.string.notification_channel),
@@ -1621,7 +1658,7 @@ class AirPlayService : LifecycleService(), RaopCallbackHandler, LogListener {
             this,
             NOTIFICATION_ID,
             buildNotification(),
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+            if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE else 0
         )
         foregroundStarted = true
     }

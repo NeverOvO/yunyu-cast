@@ -6,6 +6,7 @@ import android.opengl.EGLSurface
 import android.opengl.GLES11Ext
 import android.opengl.GLES20
 import android.opengl.Matrix
+import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
 import java.nio.ByteBuffer
@@ -22,6 +23,8 @@ class VideoPipeline {
 
     private var egl: EglCore? = null
     private var window: EGLSurface = EGL14.EGL_NO_SURFACE
+    private val recovery = DisplayRecovery()
+    val displayRecovering: Boolean get() = running && requestedSession != null && recovery.showNotice
     private var winW = 0
     private var winH = 0
 
@@ -36,6 +39,10 @@ class VideoPipeline {
     private var surfaceTexture: SurfaceTexture? = null
     @Volatile var inputSurface: Surface? = null; private set
     val isRunning: Boolean get() = running
+    // The renderer serializes start/reset with codec use. The GL thread alone
+    // replaces the queue and acknowledges its token before a decoder can attach.
+    @Volatile private var requestedSession: Any? = null
+    private var inputSession: Any? = null
 
     @Volatile private var frameAvailable = false
     private var pendingDisplay: Surface? = null
@@ -45,15 +52,20 @@ class VideoPipeline {
     @Volatile private var videoH = 0
 
     fun start() = synchronized(lock) {
-        if (running) return@synchronized
-        check(thread?.isAlive != true) { "Video pipeline is still releasing" }
-        running = true
-        hasFrame = false
-        frameAvailable = false
-        displayDirty = true
-        thread = Thread({ _loop() }, "VideoPipeline").also { it.start() }
+        if (!running) {
+            check(thread?.isAlive != true) { "Video pipeline is still releasing" }
+            running = true
+            hasFrame = false
+            frameAvailable = false
+            displayDirty = true
+            requestedSession = Any()
+            thread = Thread({ _loop() }, "VideoPipeline").also { it.start() }
+        } else if (requestedSession == null) {
+            requestedSession = Any()
+            lock.notifyAll()
+        }
         val deadline = System.nanoTime() + 3_000_000_000L
-        while (inputSurface == null && running) {
+        while (running && (inputSession !== requestedSession || inputSurface == null)) {
             val remaining = deadline - System.nanoTime()
             if (remaining <= 0) {
                 running = false
@@ -63,6 +75,12 @@ class VideoPipeline {
             lock.wait((remaining / 1_000_000L).coerceAtLeast(1L))
         }
         check(inputSurface != null && running) { "Video pipeline initialization failed" }
+    }
+
+    fun resetSession() = synchronized(lock) {
+        requestedSession = null
+        frameAvailable = false
+        lock.notifyAll()
     }
 
     fun setDisplaySurface(surface: Surface?) = synchronized(lock) {
@@ -93,20 +111,24 @@ class VideoPipeline {
         try {
             egl = EglCore()
             _initGl()
-            Matrix.setIdentityM(texMatrix, 0)
-            synchronized(lock) {
-                if (!running) return
-                inputSurface = Surface(surfaceTexture)
-                lock.notifyAll()
-            }
             while (true) {
                 var newDisplay: Surface? = null
                 var displayChanged = false
                 var doFrame = false
                 val resize: Boolean
+                val session: Any?
                 synchronized(lock) {
-                    while (running && !frameAvailable && !displayDirty && !sizeDirty) lock.wait()
-                    if (running && displayDirty) {
+                    while (running && requestedSession === inputSession &&
+                        !frameAvailable && !displayDirty && !sizeDirty) {
+                        val remaining = retryDelay()
+                        if (remaining == null) lock.wait()
+                        else if (remaining == 0L) break
+                        else lock.wait(remaining)
+                    }
+                    session = requestedSession
+                    // Check the deadline even on a busy stream that never waits.
+                    if (running && (displayDirty || retryDelay() == 0L)) {
+                        if (displayDirty) recovery.reset()
                         newDisplay = pendingDisplay
                         displayChanged = true
                         displayDirty = false
@@ -119,45 +141,81 @@ class VideoPipeline {
                     sizeDirty = false
                 }
                 if (!running) break
+                if (inputSession !== session) {
+                    // A scheduled codec output can arrive after stop. Discard the entire
+                    // old queue, even when stop and the next start happened in one tick.
+                    hasFrame = false
+                    if (window != EGL14.EGL_NO_SURFACE) {
+                        if (egl?.makeCurrent(window) == true) _render() else _retryWindow()
+                    }
+                    check(egl?.makeCurrent() == true) { "Cannot activate video GL context" }
+                    _releaseInput()
+                    if (session != null) _createInput(session)
+                    synchronized(lock) {
+                        inputSession = session
+                        lock.notifyAll()
+                    }
+                    doFrame = false
+                }
                 if (resize && videoW > 0 && videoH > 0) surfaceTexture?.setDefaultBufferSize(videoW, videoH)
                 if (displayChanged) _bindDisplay(newDisplay)
-                if (doFrame) _consumeAndDraw()
+                if (doFrame && session === requestedSession) _consumeAndDraw()
             }
         } catch (e: Exception) {
             Log.e(TAG, "Video pipeline failed", e)
         } finally {
             _releaseGl()
+            recovery.reset()
             synchronized(lock) {
                 running = false
+                inputSession = null
+                requestedSession = null
                 thread = null
                 lock.notifyAll()
             }
         }
     }
 
+    // Called with lock held. Detached and stopped sessions do not poll.
+    private fun retryDelay(): Long? =
+        if (pendingDisplay == null || requestedSession == null) null
+        else recovery.remainingMs(SystemClock.uptimeMillis())
+
+    private fun _dropWindow() {
+        val egl = egl ?: return
+        if (window == EGL14.EGL_NO_SURFACE) return
+        val detached = egl.makeCurrent()
+        egl.destroySurface(window)
+        window = EGL14.EGL_NO_SURFACE
+        // A lost context requires the renderer's existing codec/pipeline restart.
+        check(detached) { "Cannot activate video GL context" }
+    }
+
+    private fun _retryWindow() {
+        _dropWindow()
+        val now = SystemClock.uptimeMillis()
+        if (recovery.remainingMs(now) == null) Log.w(TAG, "Display unavailable; retrying EGL window")
+        recovery.failed(now)
+    }
+
     private fun _bindDisplay(surface: Surface?) {
         val egl = egl ?: return
-        if (window != EGL14.EGL_NO_SURFACE) {
-            egl.makeCurrent()
-            egl.destroySurface(window)
-            window = EGL14.EGL_NO_SURFACE
+        _dropWindow()
+        if (surface == null) return
+        if (!surface.isValid) return _retryWindow()
+        window = try {
+            egl.windowSurface(surface)
+        } catch (_: IllegalArgumentException) {
+            // A Surface can be destroyed between isValid and the EGL call.
+            return _retryWindow()
         }
-        if (surface == null || !surface.isValid) return
-        window = egl.windowSurface(surface)
-        if (window == EGL14.EGL_NO_SURFACE) {
-            Log.w(TAG, "eglCreateWindowSurface failed: ${EGL14.eglGetError()}")
-            return
-        }
-        if (!egl.makeCurrent(window)) {
-            egl.destroySurface(window)
-            window = EGL14.EGL_NO_SURFACE
-            egl.makeCurrent()
-            return
-        }
+        if (window == EGL14.EGL_NO_SURFACE || !egl.makeCurrent(window)) return _retryWindow()
         winW = egl.query(window, EGL14.EGL_WIDTH)
         winH = egl.query(window, EGL14.EGL_HEIGHT)
-        // an idle source sends no new frames, so repaint last one or new surface stays black
-        if (hasFrame) _render()
+        if (winW <= 0 || winH <= 0) return _retryWindow()
+        // Repaint an idle source only in the same session. Otherwise explicitly clear
+        // the newly attached display, which may still contain a previous buffer.
+        _render()
     }
 
     private fun _consumeAndDraw() {
@@ -165,7 +223,8 @@ class VideoPipeline {
         val egl = egl ?: return
         // Continue consuming on the pbuffer while the Activity surface is absent.
         // Also refresh its transform there: the phone can rotate while hidden.
-        val canDraw = window != EGL14.EGL_NO_SURFACE && egl.makeCurrent(window)
+        if (window != EGL14.EGL_NO_SURFACE && !egl.makeCurrent(window)) _retryWindow()
+        val canDraw = window != EGL14.EGL_NO_SURFACE
         if (!canDraw) check(egl.makeCurrent()) { "Cannot activate video GL context" }
         st.updateTexImage()
         st.getTransformMatrix(texMatrix)
@@ -174,8 +233,18 @@ class VideoPipeline {
     }
 
     private fun _render() {
+        val core = egl ?: return
         GLES20.glViewport(0, 0, winW, winH)
+        GLES20.glClearColor(0f, 0f, 0f, 1f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+        if (hasFrame && inputSession === requestedSession) {
+            _drawTexture()
+            if (inputSession !== requestedSession) GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+        }
+        if (core.swap(window)) recovery.reset() else _retryWindow()
+    }
+
+    private fun _drawTexture() {
         GLES20.glUseProgram(program)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, oesTex)
@@ -187,12 +256,6 @@ class VideoPipeline {
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
         GLES20.glDisableVertexAttribArray(aPos)
         GLES20.glDisableVertexAttribArray(aTex)
-        val core = egl ?: return
-        if (!core.swap(window)) {
-            core.makeCurrent()
-            core.destroySurface(window)
-            window = EGL14.EGL_NO_SURFACE
-        }
     }
 
     private fun _initGl() {
@@ -200,6 +263,10 @@ class VideoPipeline {
         aPos = GLES20.glGetAttribLocation(program, "aPos")
         aTex = GLES20.glGetAttribLocation(program, "aTex")
         uTexMatrix = GLES20.glGetUniformLocation(program, "uTexMatrix")
+    }
+
+    private fun _createInput(session: Any) {
+        Matrix.setIdentityM(texMatrix, 0)
         val tex = IntArray(1)
         GLES20.glGenTextures(1, tex, 0)
         oesTex = tex[0]
@@ -211,9 +278,15 @@ class VideoPipeline {
         surfaceTexture = SurfaceTexture(oesTex).also {
             if (videoW > 0 && videoH > 0) it.setDefaultBufferSize(videoW, videoH)
             it.setOnFrameAvailableListener {
-                synchronized(lock) { frameAvailable = true; lock.notifyAll() }
+                synchronized(lock) {
+                    if (running && requestedSession === session) {
+                        frameAvailable = true
+                        lock.notifyAll()
+                    }
+                }
             }
         }
+        inputSurface = Surface(surfaceTexture)
     }
 
     private fun _buildProgram(): Int {
@@ -249,19 +322,30 @@ class VideoPipeline {
         }
     }
 
-    private fun _releaseGl() {
+    private fun _releaseInput() {
         runCatching { surfaceTexture?.setOnFrameAvailableListener(null) }
         runCatching { surfaceTexture?.release() }
         surfaceTexture = null
         runCatching { inputSurface?.release() }
         inputSurface = null
+        if (oesTex != 0) {
+            GLES20.glDeleteTextures(1, intArrayOf(oesTex), 0)
+            oesTex = 0
+        }
+    }
+
+    private fun _releaseGl() {
+        hasFrame = false
+        runCatching {
+            if (window != EGL14.EGL_NO_SURFACE && egl?.makeCurrent(window) == true) _render()
+        }
+        runCatching { _releaseInput() }
         egl?.let {
             runCatching { if (window != EGL14.EGL_NO_SURFACE) it.destroySurface(window) }
             runCatching { it.close() }
         }
         egl = null
         window = EGL14.EGL_NO_SURFACE
-        hasFrame = false
     }
 
     companion object {

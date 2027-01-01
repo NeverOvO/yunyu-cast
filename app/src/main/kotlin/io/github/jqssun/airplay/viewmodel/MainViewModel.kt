@@ -1,6 +1,7 @@
 package io.github.jqssun.airplay.viewmodel
 
 import android.app.Application
+import java.lang.ref.WeakReference
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -81,7 +82,9 @@ data class DebugInfo(
 class MainViewModel @Inject constructor(app: Application) : AndroidViewModel(app) {
 
     private val prefs = app.getSharedPreferences(Prefs.NAME, Context.MODE_PRIVATE)
-    private var service: AirPlayService? = null
+    // Android owns the bound service. A retained ViewModel must not keep it alive.
+    private var boundService: WeakReference<AirPlayService>? = null
+    private val service: AirPlayService? get() = boundService?.get()
     val dacpPlayer: Player? get() = service?.dacpPlayer
 
     fun audioScanBegin(forward: Boolean) {
@@ -197,6 +200,8 @@ class MainViewModel @Inject constructor(app: Application) : AndroidViewModel(app
 
     private val _mirroringActive = MutableStateFlow(false)
     val mirroringActive: StateFlow<Boolean> = _mirroringActive.asStateFlow()
+    private val _displayRecovering = MutableStateFlow(false)
+    val displayRecovering = _displayRecovering.asStateFlow()
 
     private val _trackInfo = MutableStateFlow(TrackInfo())
     val trackInfo: StateFlow<TrackInfo> = _trackInfo.asStateFlow()
@@ -241,17 +246,18 @@ class MainViewModel @Inject constructor(app: Application) : AndroidViewModel(app
 
     // service binding
     fun bindService(svc: AirPlayService) {
-        service = svc
+        boundService = WeakReference(svc)
         updateFromService()
     }
 
     fun unbindService() {
-        service = null
+        boundService = null
         _serverState.value = ServerState.STOPPED
         _connectionCount.value = 0
         _videoPlaybackActive.value = false
         _videoSessionPending.value = false
         _mirroringActive.value = false
+        _displayRecovering.value = false
         _airPlayDiscoveryStatus.value = "接收服务未连接"
         _dlnaStatus.value = "接收服务未连接"
         _networkAddresses.value = emptyList()
@@ -419,6 +425,7 @@ class MainViewModel @Inject constructor(app: Application) : AndroidViewModel(app
                 _videoBuffering.value = false
             }
             _mirroringActive.value = it.mirroringActive.value
+            _displayRecovering.value = it.mirroringActive.value && it.videoRenderer.displayRecovering
             _trackInfo.value = it.trackInfo.value
             _clientVolume.value = it.clientVolume()
             _clientVolumeAdjustable.value = it.dacpController?.ready == true

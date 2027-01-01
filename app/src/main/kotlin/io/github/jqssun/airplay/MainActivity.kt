@@ -12,7 +12,9 @@ import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
-import android.net.Uri
+import android.graphics.Rect
+import androidx.core.net.toUri
+import androidx.core.content.edit
 import android.provider.Settings
 import android.util.Rational
 import android.view.WindowManager
@@ -246,7 +248,7 @@ class MainActivity : ComponentActivity() {
             try {
                 installPermissionScreenOpen = true
                 installPermission.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    Uri.parse("package:$packageName")))
+                    "package:$packageName".toUri()))
             } catch (_: ActivityNotFoundException) {
                 installPermissionScreenOpen = false
                 updateViewModel.requireInstallPermission("请在电视系统设置中允许“云屿投屏”安装应用，然后返回这里继续安装。")
@@ -345,8 +347,10 @@ class MainActivity : ComponentActivity() {
 
     private fun persistAutoLaunchOnboarding(state: AutoLaunchOnboarding) {
         autoLaunchOnboarding = state
-        onboardingPrefs.edit().putBoolean("handled", state.handled)
-            .putBoolean("waiting_for_settings", state.waitingForSettings).apply()
+        onboardingPrefs.edit {
+            putBoolean("handled", state.handled)
+            putBoolean("waiting_for_settings", state.waitingForSettings)
+        }
     }
 
     private fun requestAutoLaunchPermission() {
@@ -369,8 +373,7 @@ class MainActivity : ComponentActivity() {
     }
 
     fun enterPip() {
-        if (isTvDevice() || !packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE) ||
-            Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        if (isTvDevice() || !packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return
         enterPictureInPictureMode(_pipParams())
     }
 
@@ -384,6 +387,8 @@ class MainActivity : ComponentActivity() {
         val builder = PictureInPictureParams.Builder().setAspectRatio(rational)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             builder.setAutoEnterEnabled(_shouldAutoPip())
+            val visible = Rect()
+            if (window.decorView.getGlobalVisibleRect(visible)) builder.setSourceRectHint(visible)
         }
         return builder.build()
     }

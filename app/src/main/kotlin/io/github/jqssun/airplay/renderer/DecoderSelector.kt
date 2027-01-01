@@ -49,8 +49,8 @@ class DecoderSelector(private val ctx: Context) {
             if (Build.HARDWARE == "ranchu") add("omx.google")
             add("omx.exynos")
             // k1 tablets partially accelerate hevc
-            if (Build.VERSION.SDK_INT >= 26 && Build.DEVICE.lowercase() !in listOf("shieldtablet", "mocha")) add("omx.nvidia")
-            if (Build.VERSION.SDK_INT >= 26 && Build.DEVICE.startsWith("BRAVIA_")) add("omx.mtk")
+            if (Build.DEVICE.lowercase() !in listOf("shieldtablet", "mocha")) add("omx.nvidia")
+            if (Build.DEVICE.startsWith("BRAVIA_")) add("omx.mtk")
             if (Build.VERSION.SDK_INT >= 28 && !Build.DEVICE.equals("sabrina", ignoreCase = true)) add("omx.amlogic")
             if (Build.VERSION.SDK_INT >= 28) add("omx.realtek")
             add("omx.hisi")
@@ -112,15 +112,13 @@ class DecoderSelector(private val ctx: Context) {
             else format.setInteger(MediaFormat.KEY_PRIORITY, 0)
             set = true
         }
-        if (Build.VERSION.SDK_INT >= 26) {
-            if (_inList(qti, info.name)) {
-                if (tryNum < 4) { format.setInteger("vendor.qti-ext-dec-picture-order.enable", 1); set = true }
-                if (tryNum < 5) { format.setInteger("vendor.qti-ext-dec-low-latency.enable", 1); set = true }
-            } else if (tryNum < 4) {
-                vendorLowLatency.firstOrNull { (prefixes, _) -> _inList(prefixes, info.name) }?.let { (_, keys) ->
-                    keys.forEach { (k, v) -> format.setInteger(k, v) }
-                    set = true
-                }
+        if (_inList(qti, info.name)) {
+            if (tryNum < 4) { format.setInteger("vendor.qti-ext-dec-picture-order.enable", 1); set = true }
+            if (tryNum < 5) { format.setInteger("vendor.qti-ext-dec-low-latency.enable", 1); set = true }
+        } else if (tryNum < 4) {
+            vendorLowLatency.firstOrNull { (prefixes, _) -> _inList(prefixes, info.name) }?.let { (_, keys) ->
+                keys.forEach { (k, v) -> format.setInteger(k, v) }
+                set = true
             }
         }
         return set

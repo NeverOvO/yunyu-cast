@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="stop_service">停止接收</string>
+    <string name="btn_stop">停止接收</string>
+    <string name="cd_cancel_download">取消下载</string>
+    <string name="section_developer">高级设置</string>
+    <string name="setting_auto_start">打开应用后自动接收</string>
+    <string name="setting_auto_start_desc">启动应用时开启 AirPlay 接收服务</string>
+    <string name="setting_boot_auto_start">开机后自动接收</string>
+    <string name="setting_boot_auto_start_desc">电视开机时开启 AirPlay 接收服务</string>
+    <string name="setting_run_in_background">后台接收</string>
+    <string name="setting_run_in_background_desc">离开应用后继续接收投屏连接</string>
+    <string name="setting_launch_on_connect">连接时打开应用</string>
+    <string name="setting_launch_on_connect_desc">投屏设备连接后自动显示接收画面</string>
+    <string name="setting_launch_on_connect_no_permission">点击授予显示在其他应用上层的权限</string>
+    <string name="setting_resolution">镜像目标分辨率</string>
+    <string name="setting_resolution_desc">向投屏设备提供的目标分辨率，实际画质由设备协商决定</string>
+    <string name="setting_resolution_placeholder">宽 × 高</string>
+    <string name="setting_max_fps">镜像目标帧率</string>
+    <string name="setting_max_fps_desc">向投屏设备提供的最高目标帧率</string>
+</resources>

@@ -135,11 +135,16 @@ fun MainScreen(
     // don't use movableContentOf: moving AndroidView across subcomposition boundaries makes it crash on reparent
     val video: @Composable () -> Unit = {
         val aspect by viewModel.videoAspect.collectAsState()
+        val recovering by viewModel.displayRecovering.collectAsState()
         VideoSurfaceView(
             onSurfaceAvailable = onSurfaceAvailable,
             onSurfaceDestroyed = onSurfaceDestroyed,
             aspectRatio = aspect
         )
+        if (recovering && !isInPip) {
+            Text("正在恢复镜像画面…", color = Color.White, style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.background(Color.Black.copy(alpha = 0.78f), RoundedCornerShape(12.dp)).padding(16.dp))
+        }
     }
 
     // fullscreen only once mirroring reports a size: connections rise before the kind is known
@@ -876,7 +881,7 @@ private fun FullscreenVideo(
     val debugInfo by viewModel.debugInfo.collectAsState()
 
     var controlsVisible by remember { mutableStateOf(true) }
-    var tapTick by remember { mutableStateOf(0) }
+    var tapTick by remember { mutableIntStateOf(0) }
     val rootFocus = remember { FocusRequester() }
     val exitFocus = remember { FocusRequester() }
     val revealKeys = remember { mutableSetOf<Key>() }
